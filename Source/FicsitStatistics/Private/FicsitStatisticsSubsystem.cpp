@@ -1,6 +1,9 @@
 #include "FicsitStatisticsSubsystem.h"
 
+#include "Buildables/FGBuildableDockingStation.h"
+#include "Buildables/FGBuildableDroneStation.h"
 #include "Buildables/FGBuildableFrackingExtractor.h"
+#include "FGDroneStationInfo.h"
 #include "EngineUtils.h"
 #include "Buildables/FGBuildableGeneratorFuel.h"
 #include "Buildables/FGBuildableGeneratorNuclear.h"
@@ -328,6 +331,7 @@ void AFicsitStatisticsSubsystem::TakeSample()
 
 	FFicsitProductionSnapshot Snapshot;
 	Snapshot.WorldTimeSeconds = GetWorld()->GetTimeSeconds();
+	Snapshot.bHasCapacity = true;
 
 	// One pass over every buildable (foundations included, so this list can be very long in big factories): cheap
 	// class checks only, and no per-type lookups that would walk the list again.
@@ -337,6 +341,8 @@ void AFicsitStatisticsSubsystem::TakeSample()
 	FactoryScratch.Reset();
 	StorageScratch.Reset();
 	ReservoirScratch.Reset();
+	DockingStationScratch.Reset();
+	DroneStationScratch.Reset();
 	int32 BuildablesVisited = 0;
 	if (AFGBuildableSubsystem* BuildableSubsystem = AFGBuildableSubsystem::Get(GetWorld()))
 	{
@@ -373,12 +379,21 @@ void AFicsitStatisticsSubsystem::TakeSample()
 			{
 				ReservoirScratch.Add(Reservoir);
 			}
+			else if (AFGBuildableDockingStation* DockingStation = Cast<AFGBuildableDockingStation>(Buildable))
+			{
+				DockingStationScratch.Add(DockingStation);
+			}
+			else if (AFGBuildableDroneStation* DroneStation = Cast<AFGBuildableDroneStation>(Buildable))
+			{
+				DroneStationScratch.Add(DroneStation);
+			}
 		}
 	}
 
 	ScanManufacturers(ManufacturerScratch, Snapshot);
 	ScanExtractors(ExtractorScratch, Snapshot);
 	ScanFuelGenerators(GeneratorScratch, Snapshot);
+	ScanVehicleFuel(Snapshot);
 	ScanPower(FactoryScratch, Snapshot);
 	ScanStorage(Snapshot);
 	{
@@ -546,6 +561,9 @@ void AFicsitStatisticsSubsystem::ScanManufacturers(const TArray<AFGBuildableManu
 		}
 		const bool bShortOfAny = ShortScratch.Num() > 0;
 		const EFicsitMachineState ProductState = FicsitMachineState::ForProduct(State, bShortOfAny);
+		// Capacity tab: a paused or unpowered machine counts as turned off.
+		const bool bOff = IsTurnedOff(State);
+		const TSubclassOf<UFGItemDescriptor> Building = GetBuildingDescriptor(Manufacturer);
 
 		for (const FItemAmount& Product : Recipe->GetProducts())
 		{
@@ -553,6 +571,7 @@ void AFicsitStatisticsSubsystem::ScanManufacturers(const TArray<AFGBuildableManu
 			Snapshot.Produced.FindOrAdd(Product.ItemClass).Add(EFicsitRateSource::Manufacturing, MaxRate * Productivity, MaxRate);
 			Snapshot.Producers.FindOrAdd(Product.ItemClass).Add(ProductState);
 			Snapshot.RecipeOutput.FindOrAdd(Product.ItemClass).FindOrAdd(RecipeClass) += MaxRate;
+			Snapshot.Capacity.FindOrAdd(Product.ItemClass).Add(true, RecipeClass, Building, MaxRate, bOff);
 			RateEstimator.NoteCycle(Product.ItemClass.Get(), CycleTime);
 		}
 
@@ -560,6 +579,7 @@ void AFicsitStatisticsSubsystem::ScanManufacturers(const TArray<AFGBuildableManu
 		{
 			const float MaxRate = ToDisplayAmount(Ingredient.Amount, Ingredient.ItemClass) * CyclesPerMinute;
 			Snapshot.Consumed.FindOrAdd(Ingredient.ItemClass).Add(EFicsitRateSource::Manufacturing, MaxRate * Productivity, MaxRate);
+			Snapshot.Capacity.FindOrAdd(Ingredient.ItemClass).Add(false, RecipeClass, Building, MaxRate, bOff);
 			Snapshot.Consumers.FindOrAdd(Ingredient.ItemClass).Add(
 				FicsitMachineState::ForInput(State, ShortScratch.Contains(Ingredient.ItemClass.Get()), bShortOfAny));
 			RateEstimator.NoteCycle(Ingredient.ItemClass.Get(), CycleTime);
@@ -599,6 +619,7 @@ void AFicsitStatisticsSubsystem::ScanExtractors(const TArray<AFGBuildableResourc
 		// Items per cycle already reflects node purity, and cycle time reflects clock speed.
 		const float MaxRate = Extractor->GetNumExtractedItemsPerCycleConverted() * 60.f / CycleTime;
 		Snapshot.Produced.FindOrAdd(Item).Add(EFicsitRateSource::Extraction, MaxRate * Productivity, MaxRate);
+		Snapshot.Capacity.FindOrAdd(Item).Add(true, nullptr, GetBuildingDescriptor(Extractor), MaxRate, IsTurnedOff(State));
 		Snapshot.Producers.FindOrAdd(Item).Add(State);
 		RateEstimator.NoteCycle(Item.Get(), CycleTime);
 
@@ -823,6 +844,9 @@ void AFicsitStatisticsSubsystem::ScanFuelGenerators(const TArray<AFGBuildableGen
 		};
 
 		const float MaxFuelRate = ToDisplayRate(CapacityMW * 60.f / EnergyPerUnit, Fuel);
+		const bool bOff = IsTurnedOff(State);
+		const TSubclassOf<UFGItemDescriptor> Building = GetBuildingDescriptor(Generator);
+		Snapshot.Capacity.FindOrAdd(Fuel).Add(false, nullptr, Building, MaxFuelRate, bOff);
 		Snapshot.Consumed.FindOrAdd(Fuel).Add(EFicsitRateSource::PowerGeneration, MaxFuelRate * Load, MaxFuelRate);
 		Snapshot.Consumers.FindOrAdd(Fuel).Add(StateFor(bNoFuel));
 
@@ -834,6 +858,7 @@ void AFicsitStatisticsSubsystem::ScanFuelGenerators(const TArray<AFGBuildableGen
 				const float MaxWater = Generator->GetSupplementalConsumptionRateMaximum() * 60.f;
 				const float ActualWater = State == EFicsitMachineState::Running ? Generator->GetSupplementalConsumptionRateCurrent() * 60.f : 0.f;
 				Snapshot.Consumed.FindOrAdd(Supplemental).Add(EFicsitRateSource::PowerGeneration, ActualWater, MaxWater);
+				Snapshot.Capacity.FindOrAdd(Supplemental).Add(false, nullptr, Building, MaxWater, bOff);
 				Snapshot.Consumers.FindOrAdd(Supplemental).Add(StateFor(bNoWater));
 			}
 		}
@@ -847,9 +872,99 @@ void AFicsitStatisticsSubsystem::ScanFuelGenerators(const TArray<AFGBuildableGen
 			if (Waste && WastePerRod > 0)
 			{
 				Snapshot.Produced.FindOrAdd(Waste).Add(EFicsitRateSource::PowerGeneration, MaxFuelRate * Load * WastePerRod, MaxFuelRate * WastePerRod);
+				Snapshot.Capacity.FindOrAdd(Waste).Add(true, nullptr, Building, MaxFuelRate * WastePerRod, bOff);
 				Snapshot.Producers.FindOrAdd(Waste).Add(FicsitMachineState::ForProduct(State, bNoFuel || bNoWater));
 			}
 		}
+	}
+}
+
+namespace FicsitVehicleFuel
+{
+	/**
+	 * The fuel type a truck station last handed out is a private field with no getter. This reads it through an explicit
+	 * template instantiation, which C++ allows to name private members (no casts or offsets: the compiler resolves it).
+	 */
+	template <typename Tag, typename Tag::Type Member>
+	struct TPrivateAccess
+	{
+		friend typename Tag::Type GetMember(Tag) { return Member; }
+	};
+	struct FDockingFuelTypeTag
+	{
+		using Type = TSubclassOf<UFGItemDescriptor> AFGBuildableDockingStation::*;
+		friend Type GetMember(FDockingFuelTypeTag);
+	};
+	template struct TPrivateAccess<FDockingFuelTypeTag, &AFGBuildableDockingStation::mCurrentFuelType>;
+
+	TSubclassOf<UFGItemDescriptor> DockingStationFuel(const AFGBuildableDockingStation* Station)
+	{
+		if (const TSubclassOf<UFGItemDescriptor> Current = Station->*GetMember(FDockingFuelTypeTag()))
+		{
+			return Current;
+		}
+		// Not set yet after a load: whatever is in the station's fuel slot.
+		if (const UFGInventoryComponent* Inventory = Station->GetFuelInventory())
+		{
+			const int32 Index = Inventory->GetFirstIndexWithItem();
+			FInventoryStack Stack;
+			if (Index != INDEX_NONE && Inventory->GetStackFromIndex(Index, Stack) && Stack.HasItems())
+			{
+				return Stack.Item.GetItemClass();
+			}
+		}
+		return nullptr;
+	}
+}
+
+void AFicsitStatisticsSubsystem::ScanVehicleFuel(FFicsitProductionSnapshot& Snapshot)
+{
+	// Vehicles are refuelled by the stations on their routes, and each station keeps a running average of how much fuel
+	// it hands out. Those averages are what the game shows in the stations' windows. They're measured, not a maximum:
+	// a vehicle that stops driving drops out after a while. Trains run on power, so they aren't here.
+
+	// Truck stations: the trucks, tractors and explorers that refuel there, together.
+	for (const AFGBuildableDockingStation* Station : DockingStationScratch)
+	{
+		const float PerSecond = Station->GetVehicleFuelConsumptionRate();
+		if (PerSecond <= KINDA_SMALL_NUMBER)
+		{
+			continue;
+		}
+		const TSubclassOf<UFGItemDescriptor> Fuel = FicsitVehicleFuel::DockingStationFuel(Station);
+		if (!Fuel)
+		{
+			continue;
+		}
+		const bool bOff = IsTurnedOff(GetMachineState(Station, true));
+		Snapshot.Capacity.FindOrAdd(Fuel).Add(false, nullptr, GetBuildingDescriptor(Station), ToDisplayRate(PerSecond * 60.f, Fuel), bOff, true);
+	}
+
+	// Drone ports: each port's own drone. Fuel per round trip times round trips per minute (the average of its recent
+	// trips, waiting included). Before its first trips, the port's estimate, which assumes the drone never waits.
+	for (const AFGBuildableDroneStation* Station : DroneStationScratch)
+	{
+		const AFGDroneStationInfo* Info = Station->GetInfo();
+		if (!Info || Info->GetDroneStatus() == EDroneStatus::EDS_NO_DRONE)
+		{
+			continue;
+		}
+		const FFGDroneFuelInformation* FuelInfo = Info->Native_GetActiveFuelInfo();
+		if (!FuelInfo || !FuelInfo->FuelItemDescriptor)
+		{
+			continue;
+		}
+		const float RoundTrip = Info->GetAverageRoundTripTime();
+		const float PerMinute = RoundTrip > 1.f && FuelInfo->SingleTripFuelCost > 0.f
+			? FuelInfo->SingleTripFuelCost * 60.f / RoundTrip
+			: FuelInfo->EstimatedFuelCostRate;
+		if (PerMinute <= KINDA_SMALL_NUMBER)
+		{
+			continue;
+		}
+		const bool bOff = IsTurnedOff(GetMachineState(Station, true));
+		Snapshot.Capacity.FindOrAdd(FuelInfo->FuelItemDescriptor).Add(false, nullptr, GetBuildingDescriptor(Station),
+			ToDisplayRate(PerMinute, FuelInfo->FuelItemDescriptor), bOff, true);
 	}
 }
 

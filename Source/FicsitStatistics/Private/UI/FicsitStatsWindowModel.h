@@ -52,7 +52,7 @@ private:
 };
 
 /** The stats window's tabs, in the order the title strip shows them. */
-enum class EFicsitStatsTab : uint8 { Production, Balance, Manual, Power };
+enum class EFicsitStatsTab : uint8 { Production, Balance, Manual, Power, Capacity };
 
 /**
  * What the window model reads about items from the game: names, categories and Depot limits. The game's version reads
@@ -218,6 +218,8 @@ public:
 	/** The outlook of an item over the selected range, or an empty one if it has none. */
 	const FFicsitItemOutlook& GetOutlook(UClass* Item) const;
 	const FFicsitWindowDetails& GetDetails() const { return Details; }
+	/** Whether the sidebar, the "Current milestone" filter and the search let Item through (the Capacity tab filters its own list). */
+	bool PassesFilters(FItem Item) const { return PassesFilter(Item); }
 
 	/** Item names, looked up once (sorting and the search read them every refresh). */
 	FText GetItemName(FItem Item) const;

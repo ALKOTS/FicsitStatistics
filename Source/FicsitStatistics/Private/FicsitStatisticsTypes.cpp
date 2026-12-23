@@ -3,6 +3,11 @@
 #include "FGInventoryLibrary.h"
 #include "Resources/FGItemDescriptor.h"
 
+// [toolkit] FGPlayerControllerBase.h pulls in windows.h (via mmdeviceapi.h), whose GetForm macro clashes in unity builds
+#ifdef GetForm
+#undef GetForm
+#endif
+
 namespace FicsitUnits
 {
 	bool IsFluid(TSubclassOf<UFGItemDescriptor> Item)

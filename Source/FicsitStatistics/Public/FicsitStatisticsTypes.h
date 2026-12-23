@@ -171,6 +171,55 @@ struct FFicsitStock
 };
 using FFicsitStockMap = TMap<TSubclassOf<UFGItemDescriptor>, FFicsitStock>;
 
+/**
+ * The machines of one kind that make or use an item (Capacity tab): one recipe in one building type, or for extractors
+ * and generators, one building type. Rates are at 100% productivity, in display units per minute.
+ */
+struct FFicsitCapacityGroup
+{
+	/** The recipe the machines run, or null for extractors and generators. */
+	TSubclassOf<UFGRecipe> Recipe;
+	/** The building's descriptor (name and icon), or null if it couldn't be found. */
+	TSubclassOf<UFGItemDescriptor> Building;
+	/** Machines that are on (anything but paused or unpowered), and what they could do together. */
+	float Active = 0.f;
+	int32 ActiveCount = 0;
+	/** Machines that are turned off (paused or unpowered), and what they would do if turned on. */
+	float Off = 0.f;
+	int32 OffCount = 0;
+	/** Fuel for the vehicles that refuel at these stations (truck stations, drone ports), not for the stations themselves. */
+	bool bVehicles = false;
+};
+
+/** One item's maximum production and use, split between machines that are on and machines that are off (Capacity tab). */
+struct FFicsitItemCapacity
+{
+	float ProducedActive = 0.f;
+	float ProducedOff = 0.f;
+	float ConsumedActive = 0.f;
+	float ConsumedOff = 0.f;
+	TArray<FFicsitCapacityGroup> Producers;
+	TArray<FFicsitCapacityGroup> Consumers;
+
+	void Add(bool bProducer, TSubclassOf<UFGRecipe> Recipe, TSubclassOf<UFGItemDescriptor> Building, float Rate, bool bOff, bool bVehicles = false)
+	{
+		(bProducer ? (bOff ? ProducedOff : ProducedActive) : (bOff ? ConsumedOff : ConsumedActive)) += Rate;
+		TArray<FFicsitCapacityGroup>& Groups = bProducer ? Producers : Consumers;
+		FFicsitCapacityGroup* Group = Groups.FindByPredicate([&](const FFicsitCapacityGroup& G) { return G.Recipe == Recipe && G.Building == Building; });
+		if (!Group)
+		{
+			Group = &Groups.AddDefaulted_GetRef();
+			Group->Recipe = Recipe;
+			Group->Building = Building;
+			Group->bVehicles = bVehicles;
+		}
+		(bOff ? Group->Off : Group->Active) += Rate;
+		++(bOff ? Group->OffCount : Group->ActiveCount);
+	}
+};
+
+using FFicsitCapacityMap = TMap<TSubclassOf<UFGItemDescriptor>, FFicsitItemCapacity>;
+
 /** All items' production and consumption at one moment. */
 struct FFicsitProductionSnapshot
 {
@@ -202,6 +251,15 @@ struct FFicsitProductionSnapshot
 	FFicsitStockMap Stored;
 	/** Seconds of scans the storage trends cover. They start over when a save loads. */
 	float StorageTrendSeconds = 0.f;
+
+	/**
+	 * Capacity tab: per item, what manufacturers, extractors and generators could make and use at 100% (and the fuel that
+	 * vehicles burn, from what their truck stations and drone ports measured), split into
+	 * machines that are on and machines that are off, and by recipe / building. Server only (not replicated).
+	 */
+	FFicsitCapacityMap Capacity;
+	/** Whether this snapshot came from a scan here (Capacity is filled), rather than from the server over the network. */
+	bool bHasCapacity = false;
 };
 
 /** Display units: the game keeps fluids in liters, and the UI shows them in m³ (items stay as they are). */

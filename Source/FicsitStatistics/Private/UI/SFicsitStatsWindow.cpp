@@ -14,6 +14,7 @@
 #include "UI/SFicsitWidgets.h"
 #include "UI/SFicsitGraph.h"
 #include "UI/SFicsitSupplyChainView.h"
+#include "UI/SFicsitCapacityView.h"
 #include "Widgets/Images/SImage.h"
 #include "Widgets/Input/SEditableText.h"
 #include "Widgets/Layout/SBorder.h"
@@ -265,6 +266,10 @@ void SFicsitStatsWindow::Construct(const FArguments& InArgs)
 										[
 											BuildPowerView()
 										]
+										+ SWidgetSwitcher::Slot()
+										[
+											SAssignNew(CapacityView, SFicsitCapacityView)
+										]
 									]
 								]
 							]
@@ -390,6 +395,12 @@ TSharedRef<SWidget> SFicsitStatsWindow::BuildTitleStrip()
 					BuildTab(ETab::Power, LOCTEXT("TabPower", "Power"))
 				]
 				+ SHorizontalBox::Slot()
+				.AutoWidth()
+				.Padding(2.f, 0.f, 0.f, 0.f)
+				[
+					BuildTab(ETab::Capacity, LOCTEXT("TabCapacity", "Capacity"))
+				]
+				+ SHorizontalBox::Slot()
 				.FillWidth(1.f)
 				[
 					SNew(SSpacer)
@@ -427,7 +438,7 @@ TSharedRef<SWidget> SFicsitStatsWindow::BuildTitleStrip()
 TSharedRef<SWidget> SFicsitStatsWindow::BuildTab(ETab Tab, const FText& Label)
 {
 	return SNew(SBox)
-		.WidthOverride(280.f)
+		.WidthOverride(226.f)
 		[
 			SNew(SFicsitClickBox)
 			.Color_Lambda([this, Tab]() { return Model->GetTab() == Tab ? FicsitStatsStyle::TabActive() : FicsitStatsStyle::TabInactive(); })
@@ -638,7 +649,7 @@ TSharedRef<SWidget> SFicsitStatsWindow::BuildToolbar()
 				]
 			]
 		]
-		// "Only deficits" filters the Balance list, so it sits with the other filters instead of in the column headers.
+		// "Only deficits" filters the Balance and Capacity lists, so it sits with the other filters instead of in the column headers.
 		// It's the game's checkbox: a white square with a check mark when on.
 		+ SHorizontalBox::Slot()
 		.AutoWidth()
@@ -646,7 +657,7 @@ TSharedRef<SWidget> SFicsitStatsWindow::BuildToolbar()
 		.Padding(12.f, 0.f, 0.f, 0.f)
 		[
 			SNew(SBox)
-			.Visibility_Lambda([this]() { return Model->GetTab() == ETab::Balance ? EVisibility::Visible : EVisibility::Collapsed; })
+			.Visibility_Lambda([this]() { return Model->GetTab() == ETab::Balance || Model->GetTab() == ETab::Capacity ? EVisibility::Visible : EVisibility::Collapsed; })
 			[
 				SNew(SFicsitClickBox)
 				.HoverColor(FLinearColor(1.f, 1.f, 1.f, 0.08f))
@@ -678,7 +689,11 @@ TSharedRef<SWidget> SFicsitStatsWindow::BuildToolbar()
 		.AutoWidth()
 		.Padding(12.f, 0.f, 0.f, 0.f)
 		[
-			Ranges
+			SNew(SBox)
+			.Visibility_Lambda([this]() { return Model->GetTab() == ETab::Capacity ? EVisibility::Collapsed : EVisibility::Visible; })
+			[
+				Ranges
+			]
 		];
 }
 
@@ -1721,6 +1736,12 @@ void SFicsitStatsWindow::Refresh()
 	RebuildLists();
 	UpdateGraphs(Range);
 	RebuildDetails(Range);
+
+	if (CapacityView.IsValid() && Model->GetTab() == ETab::Capacity)
+	{
+		CapacityView->Refresh(Subsystem ? Subsystem->GetLatestSnapshot() : EmptyWindowScan(), Subsystem == nullptr || Subsystem->RunsScan(), Model->IsOnlyDeficits(),
+			[this](TSubclassOf<UFGItemDescriptor> Item) { return Model->PassesFilters(Item); });
+	}
 
 	if (Model->IsSupplyChainOpen() && SupplyChainView.IsValid())
 	{

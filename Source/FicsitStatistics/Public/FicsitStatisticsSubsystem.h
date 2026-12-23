@@ -100,6 +100,8 @@ private:
 	void ScanManufacturers(const TArray<class AFGBuildableManufacturer*>& Manufacturers, FFicsitProductionSnapshot& Snapshot);
 	void ScanExtractors(const TArray<class AFGBuildableResourceExtractor*>& Extractors, FFicsitProductionSnapshot& Snapshot);
 	void ScanFuelGenerators(const TArray<class AFGBuildableGeneratorFuel*>& Generators, FFicsitProductionSnapshot& Snapshot);
+	/** Capacity tab only: the fuel that trucks, tractors, explorers and drones burn, per the stations they refuel at. */
+	void ScanVehicleFuel(FFicsitProductionSnapshot& Snapshot);
 	/** Power produced / consumed per building type, plus batteries (from each building's power info). */
 	void ScanPower(const TArray<class AFGBuildableFactory*>& Factories, FFicsitProductionSnapshot& Snapshot);
 	/** What's in storage containers and fluid buffers, and how fast each item's total is changing. */
@@ -121,6 +123,8 @@ private:
 	FFicsitRateEstimator::FSettings GetRateEstimatorSettings() const;
 
 	static EFicsitMachineState GetMachineState(const AFGBuildableFactory* Factory, bool bNeedsPower);
+	/** Capacity tab: machines the player turned off (paused, or on a circuit without power) count apart from the rest. */
+	static bool IsTurnedOff(EFicsitMachineState State) { return State == EFicsitMachineState::Paused || State == EFicsitMachineState::Unpowered; }
 
 	void LogSnapshot(const FFicsitProductionSnapshot& Snapshot) const;
 	/** The supply chain tree of every part the current milestone still needs, when that set of parts changes. */
@@ -186,6 +190,8 @@ private:
 	TArray<class AFGBuildableFactory*> FactoryScratch;
 	TArray<class AFGBuildableStorage*> StorageScratch;
 	TArray<class AFGBuildablePipeReservoir*> ReservoirScratch;
+	TArray<class AFGBuildableDockingStation*> DockingStationScratch;
+	TArray<class AFGBuildableDroneStation*> DroneStationScratch;
 	TMap<TSubclassOf<UFGItemDescriptor>, float> StockScratch;
 	/** Ingredients the machine being scanned is short of. */
 	TSet<UClass*> ShortScratch;

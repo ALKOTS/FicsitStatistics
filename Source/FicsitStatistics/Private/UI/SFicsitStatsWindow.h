@@ -13,6 +13,7 @@ class SVerticalBox;
 class SBox;
 class SFicsitGraph;
 class SFicsitSupplyChainView;
+class SFicsitCapacityView;
 class SWidgetSwitcher;
 class UFGCategory;
 class UFGItemDescriptor;
@@ -99,6 +100,8 @@ private:
 	void OpenSupplyChain(TSubclassOf<UFGItemDescriptor> Item);
 	void CloseSupplyChain();
 	TSharedPtr<SFicsitSupplyChainView> SupplyChainView;
+	/** The Capacity tab (its own widget: list of max production / use bars, and the selected item's breakdown). */
+	TSharedPtr<SFicsitCapacityView> CapacityView;
 
 	// Data
 	class AFicsitStatisticsSubsystem* GetSubsystem() const;
